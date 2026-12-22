@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+python-multipart
+httpx
+pymupdf
+python-docx
+python-pptx
+trafilatura
+pytest
