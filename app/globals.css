@@ -1,0 +1,230 @@
+:root {
+  --bg: #f6f3ee;
+  --ink: #1d2430;
+  --muted: #5c6570;
+  --line: #ddd4c8;
+  --card: #fffdf9;
+  --accent: #1f4d46;
+  --accent-ink: #f7f4ef;
+  --focus: #c9842a;
+}
+
+html[data-theme="sepia"] {
+  --bg: #f3ead7;
+  --ink: #2b241c;
+  --muted: #6b5e50;
+  --line: #e0d2bb;
+  --card: #fbf6ec;
+  --accent: #6a4b2a;
+}
+
+html[data-theme="dark"] {
+  --bg: #16191d;
+  --ink: #eef1f4;
+  --muted: #b7c0c8;
+  --line: #2c333b;
+  --card: #1e242b;
+  --accent: #8fcdc2;
+  --accent-ink: #10201d;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+}
+
+a { color: inherit; }
+
+button, input, textarea, select {
+  font: inherit;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--line);
+}
+
+.wordmark {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+}
+
+.nav {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.nav a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.page {
+  width: min(760px, calc(100% - 32px));
+  margin: 0 auto;
+  padding: 36px 0 72px;
+}
+
+.hero h1, .page h1 {
+  font-size: clamp(2rem, 4vw, 3rem);
+  line-height: 1.15;
+  margin: 0 0 12px;
+}
+
+.lead, .muted { color: var(--muted); }
+
+.actions, .row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.button, button.button {
+  appearance: none;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-radius: 999px;
+  padding: 12px 18px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button.secondary, button.secondary {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.button:disabled, button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.steps {
+  margin: 28px 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.card, .panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 18px;
+}
+
+.stack { display: grid; gap: 14px; }
+
+.choice {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.choice button, .tabs button, .theme button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 14px;
+  padding: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.choice button[aria-pressed="true"],
+.tabs button[aria-pressed="true"],
+.theme button[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+textarea, input[type="url"], input[type="search"], input[type="text"] {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 14px;
+  padding: 12px;
+}
+
+textarea { min-height: 180px; resize: vertical; }
+
+.reading {
+  max-width: 42rem;
+  margin: 0 auto;
+}
+
+.reading h1 {
+  font-size: 1.6rem;
+  margin-bottom: 16px;
+}
+
+.block-text {
+  font-size: var(--read-size, 20px);
+  line-height: var(--read-line, 1.7);
+}
+
+button.term {
+  background: none;
+  border: 0;
+  border-bottom: 1px dotted var(--accent);
+  cursor: help;
+}
+
+.progress {
+  height: 6px;
+  background: var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: min(380px, 100%);
+  height: 100%;
+  background: var(--card);
+  border-left: 1px solid var(--line);
+  padding: 20px;
+  overflow: auto;
+  z-index: 5;
+}
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 24, 28, 0.28);
+  z-index: 4;
+}
+
+.note {
+  border-left: 3px solid var(--focus);
+  padding-left: 12px;
+}
+
+@media (max-width: 700px) {
+  .choice { grid-template-columns: 1fr; }
+  .topbar { align-items: flex-start; flex-direction: column; }
+}
