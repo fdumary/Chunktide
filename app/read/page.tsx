@@ -1,11 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Header } from "@/components/header";
 import { useApp } from "@/components/app-state";
 import { getCurrentReading, getProgress, saveToLibrary, setProgress } from "@/lib/storage";
+import { finishSession, markBlock, markCheck, startSession } from "@/lib/pilot";
 import type { Reading } from "@/lib/types";
 
 function markTerms(text: string, terms: string[]) {
@@ -30,12 +31,15 @@ function ReadView() {
   const [matched, setMatched] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
   const [definition, setDefinition] = useState("");
+  const [hoverDefinition, setHoverDefinition] = useState("");
   const [prior, setPrior] = useState("");
   const [priorDone, setPriorDone] = useState(false);
   const [paraphrase, setParaphrase] = useState("");
   const [feedback, setFeedback] = useState("");
+  const [coachBusy, setCoachBusy] = useState(false);
   const [breakOpen, setBreakOpen] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const sessionRef = useRef<string | null>(null);
 
   useEffect(() => {
     const current = getCurrentReading();
@@ -46,8 +50,9 @@ function ReadView() {
     setReading(current);
     const requested = params.get("block");
     const found = requested ? current.blocks.findIndex((block) => block.id === requested) : -1;
-    const start = found >= 0 ? found : getProgress();
-    setIndex(Math.max(0, Math.min(current.blocks.length - 1, start)));
+    const start = Math.max(0, Math.min(current.blocks.length - 1, found >= 0 ? found : getProgress()));
+    setIndex(start);
+    sessionRef.current = startSession(current, start);
   }, [params, router]);
 
   const block = reading?.blocks[index];
@@ -57,6 +62,7 @@ function ReadView() {
     setChoice(null);
     setShowOriginal(false);
     setDefinition("");
+    setHoverDefinition("");
     setPrior("");
     setPriorDone(false);
     setParaphrase("");
@@ -64,7 +70,10 @@ function ReadView() {
     setBreakOpen(false);
     window.speechSynthesis?.cancel();
     setSpeaking(false);
-    if (reading) setProgress(index);
+    if (reading) {
+      setProgress(index);
+      if (sessionRef.current) markBlock(sessionRef.current, index);
+    }
   }, [index, reading]);
 
   useEffect(() => {
@@ -80,6 +89,7 @@ function ReadView() {
   function goNext() {
     if (!reading) return;
     if (index >= reading.blocks.length - 1) {
+      if (sessionRef.current) finishSession(sessionRef.current);
       router.push("/done");
       return;
     }
@@ -136,6 +146,9 @@ function ReadView() {
                     className="term"
                     type="button"
                     style={{ background: "none", padding: 0, color: "inherit", font: "inherit" }}
+                    title={term.definition}
+                    onMouseEnter={() => setHoverDefinition(term.definition)}
+                    onMouseLeave={() => setHoverDefinition("")}
                     onClick={() => setDefinition(term.definition)}
                   >
                     {part}
@@ -143,6 +156,7 @@ function ReadView() {
                 );
               })}
             </p>
+            {hoverDefinition && hoverDefinition !== definition ? <p className="card">{hoverDefinition}</p> : null}
             {definition ? <p className="card">{definition}</p> : null}
             {breakOpen ? (
               <section className="card stack">
@@ -185,7 +199,9 @@ function ReadView() {
                 type="button"
                 disabled={choice === null}
                 onClick={() => {
-                  setMatched(choice === block.question.answerIndex);
+                  const correct = choice === block.question.answerIndex;
+                  setMatched(correct);
+                  if (sessionRef.current) markCheck(sessionRef.current, correct);
                   setPhase("result");
                 }}
               >
@@ -211,17 +227,28 @@ function ReadView() {
                 <button
                   className="secondary"
                   type="button"
+                  disabled={coachBusy || paraphrase.trim().length < 2}
                   onClick={async () => {
-                    const response = await fetch("/api/coach", {
-                      method: "POST",
-                      headers: { "content-type": "application/json" },
-                      body: JSON.stringify({ block: block.text, paraphrase, language: reading.language }),
-                    });
-                    const payload = (await response.json()) as { feedback?: string };
-                    setFeedback(payload.feedback || "");
+                    setCoachBusy(true);
+                    setFeedback("");
+                    try {
+                      const response = await fetch("/api/coach", {
+                        method: "POST",
+                        headers: { "content-type": "application/json" },
+                        body: JSON.stringify({ block: block.text, paraphrase, language: reading.language }),
+                      });
+                      const payload = (await response.json()) as { feedback?: string; error?: string };
+                      if (response.status === 429) setFeedback(tr("errRateLimited"));
+                      else if (!response.ok || !payload.feedback) setFeedback(tr("failed"));
+                      else setFeedback(payload.feedback);
+                    } catch {
+                      setFeedback(tr("failed"));
+                    } finally {
+                      setCoachBusy(false);
+                    }
                   }}
                 >
-                  {tr("sendParaphrase")}
+                  {coachBusy ? tr("syncBusy") : tr("sendParaphrase")}
                 </button>
                 {feedback ? <p className="card">{feedback}</p> : null}
               </div>
@@ -279,6 +306,7 @@ function ReadView() {
             <section className="card stack">
               <strong>{tr("ideaMap")}</strong>
               <p className="muted">{tr("mapLead")}</p>
+              <Link href="/map">{tr("openMap")}</Link>
               {reading.glossary.map((item) => (
                 <button key={item.term} className="secondary" type="button" onClick={() => setDefinition(`${item.term}: ${item.definition}`)}>
                   {item.term}
@@ -342,11 +370,10 @@ function ReadView() {
             >
               {tr("exportSummary")}
             </button>
-            <button
-              className="secondary"
-              type="button"
-              onClick={() => saveToLibrary(reading, index)}
-            >
+            <Link className="button secondary" href={`/summary?u=${index}`} target="_blank">
+              {tr("exportPdf")}
+            </Link>
+            <button className="secondary" type="button" onClick={() => saveToLibrary(reading, index)}>
               {tr("saveLibrary")}
             </button>
             <Link href="/glossary">{tr("openGlossary")}</Link>

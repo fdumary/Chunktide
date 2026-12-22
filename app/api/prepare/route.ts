@@ -3,23 +3,20 @@ import { prepareReading } from "@/lib/ai";
 import { clipText, extractUpload, extractUrl } from "@/lib/extract";
 import { shortLabel } from "@/lib/simplify";
 import { SAMPLE_TEXT } from "@/lib/sample";
+import { clientIp, rateLimit } from "@/lib/rate-limit";
 import type { Lang, Level } from "@/lib/types";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
-const hits = new Map<string, number[]>();
-
-function limited(ip: string) {
-  const now = Date.now();
-  const recent = (hits.get(ip) ?? []).filter((time) => now - time < 10 * 60 * 1000);
-  if (recent.length >= 12) {
-    hits.set(ip, recent);
-    return true;
-  }
-  recent.push(now);
-  hits.set(ip, recent);
-  return false;
-}
+const KNOWN_ERRORS = new Set([
+  "too_large",
+  "unsupported_file",
+  "invalid_url",
+  "fetch_failed",
+  "unsupported_url_content",
+  "too_short",
+]);
 
 function asLang(value: string | null): Lang {
   if (value === "de" || value === "ru") return value;
@@ -31,10 +28,13 @@ function asLevel(value: string | null): Level {
   return "medium";
 }
 
+function fail(code: string, status: number) {
+  return NextResponse.json({ error: code }, { status });
+}
+
 export async function POST(request: Request) {
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
-  if (limited(ip)) {
-    return NextResponse.json({ error: "rate_limited" }, { status: 429 });
+  if (!rateLimit(`prepare-${clientIp(request.headers)}`, 12)) {
+    return fail("rate_limited", 429);
   }
 
   try {
@@ -64,13 +64,17 @@ export async function POST(request: Request) {
     }
 
     if (text.trim().length < 40) {
-      return NextResponse.json({ error: "too_short" }, { status: 400 });
+      return fail("too_short", 400);
     }
 
     const reading = await prepareReading({ title, text, language, level });
     return NextResponse.json({ reading });
-  } catch {
-    return NextResponse.json({ error: "prepare_failed" }, { status: 400 });
+  } catch (error) {
+    const code = error instanceof Error && KNOWN_ERRORS.has(error.message) ? error.message : "prepare_failed";
+    if (code === "prepare_failed") {
+      console.error("[prepare] failed:", error instanceof Error ? error.message : "unknown");
+    }
+    return fail(code, code === "too_large" ? 413 : 400);
   }
 }
 

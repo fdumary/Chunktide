@@ -14,7 +14,10 @@ export default function LibraryPage() {
   const [note, setNote] = useState("");
 
   useEffect(() => {
-    setItems(loadLibrary());
+    const refresh = () => setItems(loadLibrary());
+    refresh();
+    window.addEventListener("chunktide:synced", refresh);
+    return () => window.removeEventListener("chunktide:synced", refresh);
   }, []);
 
   return (

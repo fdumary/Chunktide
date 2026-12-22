@@ -99,7 +99,7 @@ function splitBlocks(text: string, level: Level) {
   return blocks.slice(0, 40);
 }
 
-function overlap(a: string, b: string) {
+export function overlap(a: string, b: string) {
   const left = new Set(contentWords(a));
   const right = contentWords(b);
   if (left.size === 0 || right.length === 0) return 1;

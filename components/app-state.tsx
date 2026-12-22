@@ -21,6 +21,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setSettings(loadSettings());
     setReady(true);
+    const reload = () => setSettings(loadSettings());
+    window.addEventListener("chunktide:settings", reload);
+    return () => window.removeEventListener("chunktide:settings", reload);
   }, []);
 
   useEffect(() => {
@@ -28,13 +31,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     document.documentElement.lang = settings.uiLang;
     document.documentElement.dataset.theme = settings.theme;
     saveSettings(settings);
+    if (settings.updatedAt) {
+      void import("@/lib/sync").then((mod) => mod.autoSync());
+    }
   }, [ready, settings]);
 
   const value = useMemo<AppState>(
     () => ({
       settings,
       ready,
-      update: (patch) => setSettings((current) => ({ ...current, ...patch })),
+      update: (patch) =>
+        setSettings((current) => ({ ...current, ...patch, updatedAt: new Date().toISOString() })),
       tr: (key, vars) => t(settings.uiLang, key, vars),
     }),
     [ready, settings],

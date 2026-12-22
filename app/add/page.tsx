@@ -5,17 +5,28 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Header } from "@/components/header";
 import { useApp } from "@/components/app-state";
 import { setCurrentReading, setProgress } from "@/lib/storage";
+import type { MessageKey } from "@/lib/i18n";
 import type { Lang, Level, Reading } from "@/lib/types";
 import { Suspense } from "react";
 
 const STEPS = ["readingFile", "keepingTerms", "splitting", "summarizing"] as const;
+
+const ERROR_KEYS: Record<string, MessageKey> = {
+  too_short: "errTooShort",
+  too_large: "errTooLarge",
+  unsupported_file: "errUnsupportedFile",
+  invalid_url: "errInvalidUrl",
+  fetch_failed: "errFetchFailed",
+  unsupported_url_content: "errUnsupportedUrlContent",
+  rate_limited: "errRateLimited",
+};
 
 function AddForm() {
   const { tr, settings } = useApp();
   const router = useRouter();
   const params = useSearchParams();
   const sample = params.get("sample") === "1";
-  const [source, setSource] = useState<"paste" | "file" | "link">(sample ? "paste" : "paste");
+  const [source, setSource] = useState<"paste" | "file" | "link">("paste");
   const [text, setText] = useState("");
   const [url, setUrl] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -24,6 +35,8 @@ function AddForm() {
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
+  const [showOcr, setShowOcr] = useState(false);
+  const [ocrBusy, setOcrBusy] = useState(false);
 
   const canSend = useMemo(() => {
     if (sample) return true;
@@ -40,8 +53,9 @@ function AddForm() {
     }
     setBusy(true);
     setError("");
+    setShowOcr(false);
     setStep(0);
-    const timer = window.setInterval(() => setStep((value) => Math.min(value + 1, STEPS.length - 1)), 700);
+    const timer = window.setInterval(() => setStep((value) => Math.min(value + 1, STEPS.length - 1)), 900);
     try {
       const form = new FormData();
       form.set("language", language);
@@ -51,8 +65,18 @@ function AddForm() {
       else if (source === "link") form.set("url", url);
       else if (file) form.set("file", file);
       const response = await fetch("/api/prepare", { method: "POST", body: form });
-      const payload = (await response.json()) as { reading?: Reading };
-      if (!response.ok || !payload.reading) throw new Error("failed");
+      const payload = (await response.json()) as { reading?: Reading; error?: string };
+      if (!response.ok || !payload.reading) {
+        const key = payload.error ? ERROR_KEYS[payload.error] : undefined;
+        if (payload.error === "too_short" && source === "file" && file?.name.toLowerCase().endsWith(".pdf")) {
+          setError((prev) => prev || tr("errScannedPdf"));
+          setShowOcr(true);
+        } else {
+          setError(tr(key ?? "failed"));
+        }
+        setBusy(false);
+        return;
+      }
       setCurrentReading(payload.reading);
       setProgress(0);
       router.push("/ready");
@@ -148,6 +172,35 @@ function AddForm() {
           </div>
 
           {error ? <p className="note">{error}</p> : null}
+          {showOcr && file ? (
+            <button
+              className="secondary"
+              type="button"
+              disabled={ocrBusy}
+              onClick={async () => {
+                setOcrBusy(true);
+                setError("");
+                try {
+                  const { ocrFile } = await import("@/lib/ocr");
+                  const extracted = await ocrFile(file, language);
+                  if (extracted.trim().length < 40) {
+                    setError(tr("ocrFailed"));
+                  } else {
+                    setText(extracted);
+                    setSource("paste");
+                    setShowOcr(false);
+                    setError(tr("ocrDone"));
+                  }
+                } catch {
+                  setError(tr("ocrFailed"));
+                } finally {
+                  setOcrBusy(false);
+                }
+              }}
+            >
+              {ocrBusy ? tr("ocrBusy") : tr("ocrRun")}
+            </button>
+          ) : null}
           <button className="button" type="submit" disabled={!canSend}>
             {tr("prepare")}
           </button>

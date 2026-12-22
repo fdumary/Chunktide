@@ -53,6 +53,8 @@ export default function ReadyPage() {
             {tr("saveLibrary")}
           </button>
           <Link href="/glossary">{tr("openGlossary")}</Link>
+          <Link href="/map">{tr("openMap")}</Link>
+          <Link href="/summary?u=0" target="_blank">{tr("exportPdf")}</Link>
         </div>
         {saved ? <p>{tr("saved")}</p> : null}
         <button className="secondary" type="button" onClick={() => setShowFlags((value) => !value)}>

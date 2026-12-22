@@ -1,4 +1,4 @@
-import { prepareLocally } from "./simplify";
+import { overlap, prepareLocally } from "./simplify";
 import type { Block, GlossaryTerm, Lang, Level, Reading } from "./types";
 
 type ModelBlock = {
@@ -23,6 +23,14 @@ type ModelReading = {
 };
 
 const DEFAULT_MODEL = "openrouter/free";
+const TIMEOUT_MS = Number(process.env.OPENROUTER_TIMEOUT_MS || 45000);
+const MAX_CONCURRENT = Math.max(1, Number(process.env.AI_MAX_CONCURRENT || 3));
+
+let active = 0;
+
+function apiBase() {
+  return (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/$/, "");
+}
 
 function modelName() {
   return process.env.OPENROUTER_MODEL || DEFAULT_MODEL;
@@ -61,7 +69,7 @@ function asReading(model: ModelReading, fallback: Reading): Reading {
           answerIndex: answerIndex as 0 | 1,
           keepSentence: block.question?.keepSentence || text,
         },
-        meaningFlag: Boolean(block.meaningFlag),
+        meaningFlag: Boolean(block.meaningFlag) || overlap(original, text) < 0.45,
       };
     })
     .filter((block) => block.text.length > 0);
@@ -90,6 +98,36 @@ function asReading(model: ModelReading, fallback: Reading): Reading {
   };
 }
 
+async function callChat(body: Record<string, unknown>): Promise<string | null> {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) return null;
+  if (active >= MAX_CONCURRENT) return null;
+  active += 1;
+  try {
+    const response = await fetch(`${apiBase()}/chat/completions`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${key}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        stream: false,
+        temperature: 0.2,
+        provider: { data_collection: "deny" },
+        ...body,
+      }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
+    return payload.choices?.[0]?.message?.content?.trim() || null;
+  } catch {
+    return null;
+  } finally {
+    active -= 1;
+  }
+}
+
 export async function prepareReading(input: {
   title: string;
   text: string;
@@ -108,35 +146,26 @@ export async function prepareReading(input: {
         ? "Use the simplest clear wording, and keep the key terms."
         : "Use shorter sentences and keep the original order.";
 
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${key}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: modelName(),
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "system",
-          content:
-            "You prepare academic reading support. Return JSON only. Keep key terms. Do not diagnose or give medical advice. Do not invent citations.",
-        },
-        {
-          role: "user",
-          content: `Language: ${languageName}. Level: ${input.level}. ${levelHint}
+  const content = await callChat({
+    model: modelName(),
+    max_tokens: 4000,
+    response_format: { type: "json_object" },
+    messages: [
+      {
+        role: "system",
+        content:
+          "You prepare academic reading support. Return JSON only. Keep key terms. Do not diagnose or give medical advice. Do not invent citations.",
+      },
+      {
+        role: "user",
+        content: `Language: ${languageName}. Level: ${input.level}. ${levelHint}
 Split the text into short blocks. For each block return heading, text, original, terms, meaningFlag, and a question with prompt, two choices, answerIndex 0 or 1, and keepSentence.
 Also return title, a short summary, and glossary items with term, definition, and blockIndex starting at 1.
 Text:\n${input.text.slice(0, 24000)}`,
-        },
-      ],
-    }),
+      },
+    ],
   });
 
-  if (!response.ok) return fallback;
-  const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  const content = payload.choices?.[0]?.message?.content;
   if (!content) return fallback;
   try {
     return asReading(parseModelJson(content), fallback);
@@ -149,28 +178,19 @@ export async function coachFeedback(block: string, paraphrase: string, language:
   const key = process.env.OPENROUTER_API_KEY;
   if (!key) return null;
   const languageName = language === "de" ? "German" : language === "ru" ? "Russian" : "English";
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      authorization: `Bearer ${key}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      model: modelName(),
-      messages: [
-        {
-          role: "system",
-          content:
-            "You are a calm reading coach. Reply in two short sentences. Point back to the block. Do not grade the reader or give medical advice.",
-        },
-        {
-          role: "user",
-          content: `Language: ${languageName}\nBlock:\n${block}\nParaphrase:\n${paraphrase}`,
-        },
-      ],
-    }),
+  return callChat({
+    model: modelName(),
+    max_tokens: 160,
+    messages: [
+      {
+        role: "system",
+        content:
+          "You are a calm reading coach. Reply in two short sentences. Point back to the block. Do not grade the reader or give medical advice.",
+      },
+      {
+        role: "user",
+        content: `Language: ${languageName}\nBlock:\n${block}\nParaphrase:\n${paraphrase}`,
+      },
+    ],
   });
-  if (!response.ok) return null;
-  const payload = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  return payload.choices?.[0]?.message?.content?.trim() || null;
 }
