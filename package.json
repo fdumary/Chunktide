@@ -9,11 +9,15 @@
     "lint": "eslint"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
+    "@xyflow/react": "^13.1.0",
     "jszip": "^3.10.2",
     "mammoth": "^1.13.1",
-    "next": "15.5.9",
+    "next": "^15.5.31",
+    "pdfjs-dist": "^6.5.438",
     "react": "19.1.0",
     "react-dom": "19.1.0",
+    "tesseract.js": "^7.0.0",
     "unpdf": "^3.1.0"
   },
   "devDependencies": {

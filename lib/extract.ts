@@ -1,10 +1,13 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import JSZip from "jszip";
 import mammoth from "mammoth";
 
 const MAX_BYTES = 6 * 1024 * 1024;
 const MAX_CHARS = 60000;
+const TIMEOUT_MS = 12000;
 
 export function clipText(text: string) {
   const normalized = text.replace(/\r\n/g, "\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -62,19 +65,45 @@ function pageTitle(html: string) {
   return decodeXml(tagged.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
 }
 
-function isPrivateIp(ip: string) {
-  const value = ip.toLowerCase();
-  const mapped = value.startsWith("::ffff:") ? value.slice(7) : value;
-  if (mapped === "::1" || mapped === "0.0.0.0" || mapped === "::") return true;
-  if (mapped.startsWith("127.") || mapped.startsWith("10.") || mapped.startsWith("192.168.") || mapped.startsWith("169.254.")) return true;
-  const parts = mapped.split(".").map(Number);
-  if (parts.length === 4 && parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
-  if (parts.length === 4 && parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
-  if (mapped.startsWith("fc") || mapped.startsWith("fd") || mapped.startsWith("fe80")) return true;
+function isPrivateIpv4(ip: string) {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)) return true;
+  const [a, b, c] = parts;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 0 && (c === 0 || c === 2)) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 198 && (b === 18 || b === 19)) return true;
+  if (a === 198 && b === 51 && c === 100) return true;
+  if (a === 203 && b === 0 && c === 113) return true;
+  if (a >= 224) return true;
   return false;
 }
 
-export async function assertPublicUrl(raw: string) {
+export function isPrivateIp(ip: string) {
+  let value = ip.toLowerCase().trim();
+  if (value.startsWith("[") && value.endsWith("]")) value = value.slice(1, -1);
+  const mapped = value.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (mapped) {
+    const hi = parseInt(mapped[1], 16);
+    const lo = parseInt(mapped[2], 16);
+    value = `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  } else if (value.startsWith("::ffff:") && isIP(value.slice(7)) === 4) {
+    value = value.slice(7);
+  }
+  const family = isIP(value);
+  if (family === 4) return isPrivateIpv4(value);
+  if (family === 6) {
+    if (value === "::1" || value === "::") return true;
+    return !(value.startsWith("2") || value.startsWith("3"));
+  }
+  if (value === "localhost" || value.endsWith(".localhost") || value.endsWith(".local")) return true;
+  return true;
+}
+
+export async function resolvePublicAddress(raw: string) {
   let url: URL;
   try {
     url = new URL(raw);
@@ -83,11 +112,81 @@ export async function assertPublicUrl(raw: string) {
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("invalid_url");
   const host = url.hostname.toLowerCase();
+  if (isIP(host)) {
+    if (isPrivateIp(host)) throw new Error("invalid_url");
+    return { url, address: host };
+  }
   if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) throw new Error("invalid_url");
-  if (isIP(host) && isPrivateIp(host)) throw new Error("invalid_url");
-  const records = await lookup(host, { all: true });
+  let records: { address: string }[];
+  try {
+    records = await lookup(host, { all: true });
+  } catch {
+    throw new Error("fetch_failed");
+  }
   if (records.length === 0 || records.some((record) => isPrivateIp(record.address))) throw new Error("invalid_url");
-  return url;
+  const preferred = records.find((record) => isIP(record.address) === 4) ?? records[0];
+  return { url, address: preferred.address };
+}
+
+type RawResponse = {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: Buffer;
+};
+
+function safeGet(target: URL, address: string): Promise<RawResponse> {
+  return new Promise((resolve, reject) => {
+    const isHttps = target.protocol === "https:";
+    let settled = false;
+    const finish = (error: Error | null, value?: RawResponse) => {
+      if (settled) return;
+      settled = true;
+      if (error) reject(error);
+      else resolve(value as RawResponse);
+    };
+    const req = (isHttps ? httpsRequest : httpRequest)(
+      {
+        hostname: address,
+        port: target.port || (isHttps ? 443 : 80),
+        path: `${target.pathname}${target.search}`,
+        method: "GET",
+        headers: {
+          host: target.host,
+          "user-agent": "ChunktideReader/1.0",
+          accept: "text/html,application/xhtml+xml,application/pdf,text/plain;q=0.9,*/*;q=0.5",
+        },
+        servername: target.hostname,
+        timeout: TIMEOUT_MS,
+      },
+      (res) => {
+        const declared = Number(res.headers["content-length"] ?? "0");
+        if (declared > MAX_BYTES) {
+          res.destroy();
+          finish(new Error("too_large"));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_BYTES) {
+            req.destroy();
+            finish(new Error("too_large"));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on("end", () => finish(null, { status: res.statusCode ?? 0, headers: res.headers, body: Buffer.concat(chunks) }));
+        res.on("error", () => finish(new Error("fetch_failed")));
+      },
+    );
+    req.on("timeout", () => {
+      req.destroy();
+      finish(new Error("fetch_failed"));
+    });
+    req.on("error", () => finish(new Error("fetch_failed")));
+    req.end();
+  });
 }
 
 async function extractPdf(buffer: Buffer) {
@@ -121,44 +220,55 @@ export async function extractUpload(file: File) {
   if (file.size > MAX_BYTES) throw new Error("too_large");
   const name = file.name.toLowerCase();
   const buffer = Buffer.from(await file.arrayBuffer());
-  if (name.endsWith(".pdf")) return extractPdf(buffer);
-  if (name.endsWith(".docx")) return extractDocx(buffer);
-  if (name.endsWith(".pptx")) return extractPptx(buffer);
+  const head = buffer.subarray(0, 4).toString("latin1");
+  if (name.endsWith(".pdf")) {
+    if (!head.startsWith("%PDF")) throw new Error("unsupported_file");
+    return extractPdf(buffer);
+  }
+  if (name.endsWith(".docx") || name.endsWith(".pptx")) {
+    if (!head.startsWith("PK")) throw new Error("unsupported_file");
+    return name.endsWith(".docx") ? extractDocx(buffer) : extractPptx(buffer);
+  }
   throw new Error("unsupported_file");
 }
 
 export async function extractUrl(raw: string) {
-  let current = await assertPublicUrl(raw);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  let current: URL;
   try {
-    for (let hop = 0; hop < 5; hop += 1) {
-      current = await assertPublicUrl(current.toString());
-      const response = await fetch(current, {
-        signal: controller.signal,
-        redirect: "manual",
-        headers: { "user-agent": "ChunktideReader/1.0" },
-      });
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get("location");
-        if (!location) throw new Error("fetch_failed");
-        current = new URL(location, current);
-        continue;
-      }
-      if (!response.ok) throw new Error("fetch_failed");
-      const length = Number(response.headers.get("content-length") ?? "0");
-      if (length > MAX_BYTES) throw new Error("too_large");
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.byteLength > MAX_BYTES) throw new Error("too_large");
-      const type = response.headers.get("content-type") ?? "";
-      if (type.includes("pdf") || current.pathname.toLowerCase().endsWith(".pdf")) {
-        return { title: current.pathname.split("/").filter(Boolean).at(-1) || "Article", text: await extractPdf(buffer) };
-      }
-      const html = buffer.toString("utf8");
-      return { title: pageTitle(html) || "Article", text: readableText(html) };
-    }
-    throw new Error("fetch_failed");
-  } finally {
-    clearTimeout(timer);
+    current = new URL(raw);
+  } catch {
+    throw new Error("invalid_url");
   }
+  for (let hop = 0; hop < 5; hop += 1) {
+    const resolved = await resolvePublicAddress(current.toString());
+    const url = resolved.url;
+    current = url;
+    const response = await safeGet(url, resolved.address);
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.location;
+      if (!location || Array.isArray(location)) throw new Error("fetch_failed");
+      try {
+        current = new URL(location, url);
+      } catch {
+        throw new Error("fetch_failed");
+      }
+      continue;
+    }
+    if (response.status < 200 || response.status >= 300) throw new Error("fetch_failed");
+    const typeHeader = response.headers["content-type"];
+    const type = Array.isArray(typeHeader) ? typeHeader[0] : (typeHeader ?? "");
+    const isPdf = type.includes("pdf") || url.pathname.toLowerCase().endsWith(".pdf");
+    if (isPdf) {
+      return {
+        title: url.pathname.split("/").filter(Boolean).at(-1) || "Article",
+        text: await extractPdf(response.body),
+      };
+    }
+    if (!type.includes("html") && !type.includes("xml") && !type.includes("text/plain") && !type.includes("text/markdown")) {
+      throw new Error("unsupported_url_content");
+    }
+    const html = response.body.toString("utf8");
+    return { title: pageTitle(html) || "Article", text: readableText(html) };
+  }
+  throw new Error("fetch_failed");
 }

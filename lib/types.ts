@@ -47,6 +47,23 @@ export type Settings = {
   timer: boolean;
   listen: boolean;
   seenIntro: boolean;
+  updatedAt?: string;
+};
+
+export type PilotSession = {
+  id: string;
+  readingId: string;
+  title: string;
+  language: Lang;
+  level: Level;
+  preparedWith: PreparedWith;
+  startedAt: string;
+  finishedAt: string | null;
+  seconds: number;
+  blocksSeen: number;
+  totalBlocks: number;
+  checksAsked: number;
+  checksCorrect: number;
 };
 
 export type SavedReading = {
