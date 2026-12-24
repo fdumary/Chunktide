@@ -134,6 +134,7 @@ const en = {
   privacyBody:
     "A reading stays in this browser visit unless you save it. Saved texts stay in this browser’s library until you delete them. If you sign in to sync, saved texts and settings are also stored in Supabase and only your account can read them; deleting a text removes the synced copy too. Study entries stay on this device unless you download the CSV.",
   localPrep: "Prepared without the AI service, using a local splitter.",
+  truncated: "Only the first 60,000 characters were kept. The rest of this text was cut.",
   aiPrep: "Prepared with AI.",
   blocksCount: "{n} short blocks",
   blockCountOne: "1 short block",
@@ -328,6 +329,7 @@ const de: Dict = {
   privacyBody:
     "Ein Lesetext bleibt in diesem Browserbesuch, außer du speicherst ihn. Gespeicherte Texte bleiben in der Bibliothek dieses Browsers, bis du sie löschst. Wenn du dich für den Abgleich anmeldest, werden gespeicherte Texte und Einstellungen auch in Supabase gespeichert und nur dein Konto kann sie lesen; Löschen entfernt auch die abgeglichene Kopie. Studiendaten bleiben auf diesem Gerät, außer du lädst die CSV herunter.",
   localPrep: "Ohne KI-Dienst vorbereitet, mit einem lokalen Teiler.",
+  truncated: "Nur die ersten 60.000 Zeichen wurden übernommen. Der Rest wurde abgeschnitten.",
   aiPrep: "Mit KI vorbereitet.",
   blocksCount: "{n} kurze Abschnitte",
   blockCountOne: "1 kurzer Abschnitt",
@@ -520,6 +522,7 @@ const ru: Dict = {
   privacyBody:
     "Чтение остаётся в этом визите браузера, пока вы его не сохраните. Сохранённые тексты остаются в библиотеке этого браузера, пока вы их не удалите. Если вы войдёте для синхронизации, сохранённые тексты и настройки также хранятся в Supabase и доступны только вашему аккаунту; удаление убирает и синхронизированную копию. Данные исследования остаются на устройстве, пока вы не скачаете CSV.",
   localPrep: "Подготовлено без сервиса ИИ, локальным разделителем.",
+  truncated: "Сохранены только первые 60 000 символов. Остальной текст обрезан.",
   aiPrep: "Подготовлено с помощью ИИ.",
   blocksCount: "{n} коротких блоков",
   blockCountOne: "1 короткий блок",

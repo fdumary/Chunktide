@@ -28,22 +28,23 @@ def timeout_s() -> float:
         return 45
 
 
-def request_body(messages: list[dict], max_tokens: int) -> dict:
+def request_body(messages: list[dict], max_tokens: int, json_mode: bool = True) -> dict:
     body = {
         "model": model_name(),
         "messages": messages,
         "stream": False,
         "temperature": 0.2,
-        "response_format": {"type": "json_object"},
         "max_tokens": max_tokens,
     }
+    if json_mode:
+        body["response_format"] = {"type": "json_object"}
     host = urlparse(base_url()).hostname or ""
     if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
         body["provider"] = {"data_collection": "deny"}
     return body
 
 
-def complete(messages: list[dict], max_tokens: int) -> str | None:
+def complete(messages: list[dict], max_tokens: int, json_mode: bool = True) -> str | None:
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
         return None
@@ -54,8 +55,9 @@ def complete(messages: list[dict], max_tokens: int) -> str | None:
         response = httpx.post(
             f"{base_url()}/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
-            json=request_body(messages, max_tokens),
+            json=request_body(messages, max_tokens, json_mode),
             timeout=timeout_s(),
+            trust_env=False,  # ponytail: skip OS proxy so a local 9Router/OpenRouter call is not routed through Clash; drop when proxies are managed via env
         )
         if response.status_code < 200 or response.status_code >= 300:
             log.info("ai_http HTTPStatusError")
@@ -164,7 +166,7 @@ def prepare_reading(title: str, text: str, language: str, level: str) -> dict:
                 ),
             },
         ],
-        4000,
+        16000,
     )
     if not content:
         return fallback
@@ -190,6 +192,7 @@ def coach_feedback(block: str, paraphrase: str, language: str) -> str | None:
                 "content": f"Language: {language_name}\nBlock:\n{block}\nParaphrase:\n{paraphrase}",
             },
         ],
-        160,
+        400,
+        json_mode=False,
     )
     return content.strip() if content else None

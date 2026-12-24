@@ -1,6 +1,14 @@
 import logging
 import os
 import time
+from pathlib import Path
+
+for _env in (Path(__file__).resolve().parent.parent / ".env.local", Path(__file__).resolve().parent / ".env"):
+    if _env.exists():
+        for _line in _env.read_text(encoding="utf-8").splitlines():
+            _key, _sep, _value = _line.strip().partition("=")
+            if _sep and not _key.startswith("#"):
+                os.environ.setdefault(_key.strip(), _value.strip())
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -8,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ai import coach_feedback, prepare_reading
-from extract import ExtractError, clip_text, extract_upload, fetch_url
+from extract import MAX_CHARS, ExtractError, clip_text, extract_upload, fetch_url
 from sample import SAMPLE_TEXT
 from simplify import local_coach_feedback, short_label
 
@@ -90,6 +98,7 @@ async def prepare(request: Request):
         if len(text.strip()) < 40:
             return JSONResponse({"error": "too_short"}, status_code=400)
         reading = prepare_reading(title, text, language, level)
+        reading["truncated"] = len(text) >= MAX_CHARS
         return {"reading": reading}
     except ExtractError as exc:
         return JSONResponse({"error": exc.code}, status_code=exc.status)

@@ -35,6 +35,7 @@ export type Reading = {
   blocks: Block[];
   glossary: GlossaryTerm[];
   preparedWith: PreparedWith;
+  truncated?: boolean;
   createdAt: string;
 };
 

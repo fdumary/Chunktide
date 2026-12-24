@@ -34,6 +34,7 @@ export default function ReadyPage() {
           {reading.blocks.length === 1 ? tr("blockCountOne") : tr("blocksCount", { n: reading.blocks.length })}
         </p>
         <p className="muted">{reading.preparedWith === "ai" ? tr("aiPrep") : tr("localPrep")}</p>
+        {reading.truncated ? <p className="muted">{tr("truncated")}</p> : null}
         <section className="card">
           <h2>{tr("inShort")}</h2>
           <p>{reading.summary}</p>

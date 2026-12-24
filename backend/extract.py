@@ -109,10 +109,195 @@ def readable_html(html: str) -> str:
     return clip_text("\n\n".join(kept if len(kept) >= 2 else lines))
 
 
+MIN_GAP_X = 8
+FULL_WIDTH = 0.6
+MARGIN_Y = 0.08
+
+
+def _join_lines(lines: list[str]) -> str:
+    out = ""
+    for raw in lines:
+        line = re.sub(r"\s+", " ", raw).strip()
+        if not line:
+            continue
+        if not out:
+            out = line
+        elif out.endswith("-") and line[:1].islower():
+            out = out[:-1] + line
+        else:
+            out = out + " " + line
+    return out
+
+
+def _page_blocks(page) -> list[dict]:
+    blocks = []
+    sizes = []
+    for block in page.get_text("dict")["blocks"]:
+        if block.get("type") != 0:
+            continue
+        lines = []
+        line_boxes = []
+        block_sizes = []
+        for line in block["lines"]:
+            lines.append("".join(span["text"] for span in line["spans"]))
+            line_boxes.append(tuple(line["bbox"]))
+            for span in line["spans"]:
+                if span["text"].strip():
+                    block_sizes.append((span["size"], len(span["text"])))
+        if lines and block_sizes:
+            blocks.append(
+                {
+                    "x0": block["bbox"][0],
+                    "y0": block["bbox"][1],
+                    "x1": block["bbox"][2],
+                    "y1": block["bbox"][3],
+                    "lines": lines,
+                    "line_boxes": line_boxes,
+                    "size": sum(size * count for size, count in block_sizes) / sum(count for _, count in block_sizes),
+                }
+            )
+            sizes.extend(block_sizes)
+    median = 10.0
+    if sizes:
+        weighted = sorted(s for s, _ in sizes)
+        median = weighted[len(weighted) // 2]
+    for block in blocks:
+        block["footnote"] = block["size"] < median * 0.85 and block["y0"] > page.rect.height * 0.55
+    return blocks
+
+
+def _is_page_number(text: str) -> bool:
+    return bool(re.fullmatch(r"[-–—\s]*\d{1,3}[-–—\s]*", text.strip()))
+
+
+def _chrome_key(text: str) -> str:
+    return re.sub(r"\d+", "#", re.sub(r"\s+", " ", text)).strip().lower()
+
+
+def _gaps(intervals: list[tuple[float, float]], minimum: float) -> list[tuple[float, float]]:
+    merged: list[list[float]] = []
+    for low, high in sorted(intervals):
+        if merged and low <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], high)
+        else:
+            merged.append([low, high])
+    return [(merged[i][1], merged[i + 1][0]) for i in range(len(merged) - 1) if merged[i + 1][0] - merged[i][1] >= minimum]
+
+
+def _gutter(blocks: list[dict], page_width: float) -> float | None:
+    spans = []
+    for block in blocks:
+        if len(block.get("lines", [])) < 3:
+            continue
+        for x0, _y0, x1, _y1 in block.get("line_boxes", []):
+            if x1 - x0 < 15 or x0 <= 0 or x1 >= page_width:
+                continue
+            spans.append((x0, x1))
+    if len(spans) < 4:
+        return None
+    events = []
+    for x0, x1 in spans:
+        events.append((x0, 1))
+        events.append((x1, -1))
+    events.sort(key=lambda e: (e[0], e[1]))
+    best = None
+    count = 0
+    index = 0
+    while index < len(events):
+        position = events[index][0]
+        while index < len(events) and events[index][0] == position:
+            count += events[index][1]
+            index += 1
+        if index < len(events) and count <= 1:
+            width = events[index][0] - position
+            if width >= MIN_GAP_X and (best is None or width > best[1] - best[0]):
+                best = (position, events[index][0])
+    if best is None:
+        return None
+    return (best[0] + best[1]) / 2
+
+
+def _columns(blocks: list[dict], page_width: float, minimum: float) -> list[list[dict]]:
+    cut = _gutter(blocks, page_width)
+    if cut is None:
+        return [blocks]
+    left = [b for b in blocks if (b["x0"] + b["x1"]) / 2 < cut]
+    right = [b for b in blocks if (b["x0"] + b["x1"]) / 2 >= cut]
+    if sum(len(b["lines"]) for b in left) >= 6 and sum(len(b["lines"]) for b in right) >= 6:
+        return [left, right]
+    return [blocks]
+
+
+def _partition_by_full(blocks: list[dict], page_width: float):
+    full = sorted(
+        [
+            b
+            for b in blocks
+            if b["x1"] - b["x0"] >= page_width * FULL_WIDTH
+            or (b["x0"] < page_width * 0.45 and b["x1"] > page_width * 0.55)
+        ],
+        key=lambda b: b["y0"],
+    )
+    if not full:
+        return None
+    full_ids = {id(b) for b in full}
+    narrow = [b for b in blocks if id(b) not in full_ids]
+    segments = []
+    previous = float("-inf")
+    for separator in full:
+        band = [b for b in narrow if previous <= (b["y0"] + b["y1"]) / 2 < separator["y0"]]
+        if band:
+            segments.append(band)
+        segments.append([separator])
+        previous = separator["y0"]
+    tail = [b for b in narrow if (b["y0"] + b["y1"]) / 2 >= previous]
+    if tail:
+        segments.append(tail)
+    return segments
+
+
+def _xy_cut(blocks: list[dict], page_width: float, depth: int = 0) -> list[dict]:
+    if len(blocks) <= 1 or depth > 24:
+        return sorted(blocks, key=lambda b: (b["y0"], b["x0"]))
+    columns = _columns(blocks, page_width, MIN_GAP_X)
+    if len(columns) > 1:
+        return [block for column in columns for block in _xy_cut(column, page_width, depth + 1)]
+    segments = _partition_by_full(blocks, page_width)
+    if segments:
+        return [block for segment in segments for block in _xy_cut(segment, page_width, depth + 1)]
+    return sorted(blocks, key=lambda b: (b["y0"], b["x0"]))
+
+
 def extract_pdf(data: bytes) -> str:
     document = pymupdf.open(stream=data, filetype="pdf")
     try:
-        return clip_text("\n\n".join(page.get_text() for page in document))
+        pages = []
+        chrome: dict[str, int] = {}
+        for page in document:
+            blocks = _page_blocks(page)
+            height = page.rect.height
+            for block in blocks:
+                if block["y0"] < height * MARGIN_Y or block["y1"] > height * (1 - MARGIN_Y):
+                    key = _chrome_key(_join_lines(block["lines"]))
+                    if key:
+                        chrome[key] = chrome.get(key, 0) + 1
+            pages.append((page, blocks))
+        texts = []
+        for page, blocks in pages:
+            height = page.rect.height
+            kept = []
+            for block in blocks:
+                in_margin = block["y0"] < height * MARGIN_Y or block["y1"] > height * (1 - MARGIN_Y)
+                text = _join_lines(block["lines"])
+                if in_margin and (_is_page_number(text) or chrome.get(_chrome_key(text), 0) >= 3):
+                    continue
+                kept.append(block)
+            footnotes = [b for b in kept if b["footnote"]]
+            body = [b for b in kept if not b["footnote"]]
+            ordered = _xy_cut(body, page.rect.width)
+            parts = [_join_lines(b["lines"]) for b in ordered] + [_join_lines(b["lines"]) for b in footnotes]
+            texts.append("\n\n".join(p for p in parts if p))
+        return clip_text(re.sub(r"(?<=[a-z])-\n\n?(?=[a-z])", "", "\n\n".join(texts)))
     finally:
         document.close()
 
@@ -162,7 +347,7 @@ def allowed_content(content_type: str, path: str, body: bytes) -> str:
 def fetch_url(raw: str) -> tuple[str, str]:
     current = raw.strip()
     deadline = time.monotonic() + 12
-    with httpx.Client(follow_redirects=False, timeout=12) as client:
+    with httpx.Client(follow_redirects=False, timeout=12, trust_env=False) as client:
         for _hop in range(5):
             parsed, host, port, ip = public_target(current)
             remaining = deadline - time.monotonic()
