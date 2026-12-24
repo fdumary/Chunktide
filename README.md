@@ -4,6 +4,20 @@ Chunktide is a calm reader for dense academic texts. It splits a paste, PDF, DOC
 
 ## Run locally
 
+Start the FastAPI service on port 8000:
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+On macOS or Linux, activate with `source .venv/bin/activate`.
+
+In another terminal, start the Next.js app. It rewrites `/api/prepare` and `/api/coach` to `FASTAPI_URL`, which defaults to `http://127.0.0.1:8000`.
+
 ```bash
 npm install
 cp .env.example .env.local
@@ -14,6 +28,7 @@ Open the local address Next.js prints. A sample reading is on the homepage (`/ad
 
 ## Environment
 
+<<<<<<< HEAD
 | Variable | Needed for | Notes |
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | AI preparation and coach | Server only. Set a spending limit in the OpenRouter dashboard. Without the key the app uses the local splitter and says so. |
@@ -23,6 +38,9 @@ Open the local address Next.js prints. A sample reading is on the homepage (`/ad
 | `AI_MAX_CONCURRENT` | AI concurrency limit | Default 3. Extra requests use the local splitter instead of queueing. |
 | `NEXT_PUBLIC_SUPABASE_URL` | Optional account and sync | Sync is hidden when empty. |
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Optional account and sync | Row-level security limits each user to their own rows. |
+=======
+Set `OPENROUTER_API_KEY` for the FastAPI process. The model endpoint defaults to `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1` and `OPENROUTER_MODEL=openrouter/free`. `OPENROUTER_TIMEOUT_MS` defaults to 45000, and `AI_MAX_CONCURRENT` defaults to 3. When the key is absent, or the model response cannot be used, the service prepares the reading locally.
+>>>>>>> 7fcc0dd769d7e81481c165229101ab0605ae8bbb
 
 Requests sent to OpenRouter set `provider.data_collection: "deny"` and only carry the text being prepared (first 24000 characters) or the block plus paraphrase for the coach. The API key never reaches the browser.
 

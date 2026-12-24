@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # states.md
 
 Status per 23 Des 2026. Semua fitur doc Cosmo Hacks (MVP, advanced, nice-to-have) diimplementasikan dan diuji end-to-end; deviasi dan batasan dicatat di bawah.
@@ -116,3 +117,8 @@ Dijalankan di lokal (Next production server port 3100; Supabase lokal stack via 
 - Pilot `blocksSeen` menghitung blok yang dilihat dalam sesi; membuka reading dari tengah menghasilkan sesi parsial (bukan total riwayat).
 - React Flow memakai latar default terang; di tema gelap kontras kotak tetap terbaca tetapi belum di-styling penuh.
 - `.env.local` saat ini menunjuk Supabase lokal (`http://127.0.0.1:54321`); jangan commit.
+=======
+The Next.js pages stay the reader UI and still call /api/prepare and /api/coach.
+Those paths now rewrite to the FastAPI service in backend/, which prepares readings and coach replies.
+Local splitting is the fallback when no model key is set or the model response cannot be used.
+>>>>>>> 7fcc0dd769d7e81481c165229101ab0605ae8bbb
