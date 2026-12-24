@@ -4,6 +4,20 @@ Chunktide is a calm reader for dense academic texts. It splits a paste, PDF, DOC
 
 ## Run locally
 
+Start the FastAPI service on port 8000:
+
+```bash
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+On macOS or Linux, activate with `source .venv/bin/activate`.
+
+In another terminal, start the Next.js app. It rewrites `/api/prepare` and `/api/coach` to `FASTAPI_URL`, which defaults to `http://127.0.0.1:8000`.
+
 ```bash
 npm install
 npm run dev
@@ -13,7 +27,7 @@ Open the local address Next.js prints. A sample reading is on the homepage.
 
 ## AI preparation
 
-If `OPENROUTER_API_KEY` is set on the server, Chunktide asks OpenRouter to prepare blocks, a summary, glossary terms, and self-check questions. The default model is `openrouter/free`, which routes each request to an available free model. Set `OPENROUTER_MODEL` to use a different model. When the key is absent, or the model response cannot be used, the app uses a local splitter and says so in the reading.
+Set `OPENROUTER_API_KEY` for the FastAPI process. The model endpoint defaults to `OPENROUTER_BASE_URL=https://openrouter.ai/api/v1` and `OPENROUTER_MODEL=openrouter/free`. `OPENROUTER_TIMEOUT_MS` defaults to 45000, and `AI_MAX_CONCURRENT` defaults to 3. When the key is absent, or the model response cannot be used, the service prepares the reading locally.
 
 The key stays on the server. It is never sent to the browser.
 
