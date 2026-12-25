@@ -187,7 +187,7 @@ def test_ai_request_body_and_fenced_json(monkeypatch, mock_ai):
     assert body["stream"] is False
     assert body["temperature"] == 0.2
     assert body["response_format"] == {"type": "json_object"}
-    assert body["max_tokens"] == 4000
+    assert body["max_tokens"] == 16000
     assert "provider" not in body
 
     monkeypatch.setenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
@@ -224,7 +224,8 @@ def test_coach_ai(monkeypatch, mock_ai):
     )
     assert response.status_code == 200
     assert response.json() == {"feedback": "You kept the main idea."}
-    assert MockHandler.received[0]["max_tokens"] == 160
+    assert MockHandler.received[0]["max_tokens"] == 400
+    assert "response_format" not in MockHandler.received[0]
     assert MockHandler.received[0]["stream"] is False
 
 
